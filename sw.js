@@ -1,5 +1,5 @@
 // Keeps the tracker working offline. Your data stays in this phone's storage, not here.
-const CACHE = 'ft-v1';
+const CACHE = 'ft-v2';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

@@ -152,6 +152,7 @@ h3{font-size:19px;margin:28px 0 10px}
 .mon>summary .mt{font-family:"Inter Tight",Inter,sans-serif;font-size:21px;font-weight:600}
 .mon>summary .mt::before{content:"+";display:inline-block;width:1.1em;color:var(--mut)}
 .mon[open]>summary .mt::before{content:"−"}
+.mon>summary .rg{font-family:Inter,sans-serif;font-size:14px;font-weight:400;color:var(--mut);margin-left:6px;white-space:nowrap}
 .ms{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;color:var(--mut)}
 .ms b{color:var(--ink);font-weight:500}
 .scroll{overflow-x:auto}
@@ -228,6 +229,7 @@ td{padding:9px 8px;border-bottom:1px solid color-mix(in srgb,var(--ln) 60%,trans
   <div class="cfh"><h2>Cash flow</h2>
     <div class="mnav"><button id="cfPrev" aria-label="Previous month">‹</button><select id="cfMonth" aria-label="Month"></select><button id="cfNext" aria-label="Next month">›</button></div>
   </div>
+  <p class="small" id="cfRg" style="margin:6px 0 0"></p>
   <div class="figs" id="cfFigs"></div>
   <div class="cols2">
     <div>
@@ -278,6 +280,10 @@ ol.steps{padding-left:1.2em;margin:6px 0;color:var(--mut);font-size:15px}
     <h3>Starting balance</h3>
     <p class="small">Cash you had before your first entry. Every balance builds from this.</p>
     <div class="sw"><label for="opening" class="small">RM</label><input id="opening" inputmode="decimal" style="max-width:12em"></div>
+
+    <h3>Month starts on</h3>
+    <p class="small">Set this to your payday. With 25, the month called December runs from 25 Nov to 24 Dec.</p>
+    <div class="sw"><label for="cycle" class="small">Day</label><select id="cycle" style="max-width:12em"></select></div>
 
     <h3>Your data</h3>
     <p class="small" id="syncText"></p>
@@ -332,6 +338,10 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const MONL=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const mKey=d=>d.slice(0,7);
+const cyc=()=>Math.min(28,Math.max(1,Math.round(+(S&&S.settings.cycle)||1)));
+const cKey=d=>{const c=cyc();return c>1&&+d.slice(8)>=c?addMonth(d.slice(0,7),1):d.slice(0,7)};
+const cStart=m=>{const c=cyc();return c===1?m+'-01':addMonth(m,-1)+'-'+pad(c)};
+function cRange(m){const n=cStart(addMonth(m,1)),e=new Date(+n.slice(0,4),+n.slice(5,7)-1,+n.slice(8,10)-1);return dLabel(cStart(m))+' – '+dLabel(fmtD(e))}
 const mLabel=(m,long)=>(long?MONL:MON)[+m.slice(5,7)-1]+' '+m.slice(0,4);
 const dLabel=d=>d.slice(8,10)+' '+MON[+d.slice(5,7)-1];
 const wday=d=>WD[new Date(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8,10)).getDay()];
@@ -341,10 +351,10 @@ const isDate=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'');
 function parseAmt(v,allowNeg){v=String(v??'').replace(/[,\s]|RM/gi,'');let neg=false;if(allowNeg&&/^[-−]/.test(v)){neg=true;v=v.slice(1)}if(!/^\d*(\.\d{0,2})?$/.test(v)||v===''||v==='.')return NaN;const n=Math.round(parseFloat(v)*100);return neg?-n:n}
 const sg=t=>t.t==='in'?t.a:-t.a;
 
-const GROUPS={in:['Income','Other inflows'],out:['Fixed costs','Living costs','Lifestyle','Savings & investments','Other outflows']};
+const GROUPS={in:['Income','Other inflows'],out:['Housing & bills','Transport','Commitments','Daily spending','Lifestyle','Savings & investments','Other outflows']};
 const DEF=[['salary','Salary','in','Income'],['allowance','Allowance','in','Income'],['side','Side income','in','Income'],['gift','Gifts received','in','Other inflows'],['refund','Refunds','in','Other inflows'],
-['rent','Rent','out','Fixed costs'],['bills','Bills & utilities','out','Fixed costs'],['phone','Phone & internet','out','Fixed costs'],
-['grocery','Groceries','out','Living costs'],['meals','Meals','out','Living costs'],['dinner','Dinner','out','Living costs'],['transport','Transport & petrol','out','Living costs'],['health','Health','out','Living costs'],
+['rent','Rent','out','Housing & bills'],['bills','Bills & utilities','out','Housing & bills'],['phone','Phone & internet','out','Housing & bills'],
+['grocery','Groceries','out','Daily spending'],['meals','Meals','out','Daily spending'],['dinner','Dinner','out','Daily spending'],['transport','Transport & petrol','out','Transport'],['health','Health','out','Daily spending'],
 ['shopping','Shopping','out','Lifestyle'],['fun','Entertainment','out','Lifestyle'],
 ['savings','Savings','out','Savings & investments'],['invest','Investments','out','Savings & investments'],
 ['transfer','Transfers out','out','Other outflows'],['other','Other spending','out','Other outflows']];
@@ -366,14 +376,15 @@ const dirty={months:new Set(),settings:false};
 function loadLocal(){try{const j=JSON.parse(localStorage.getItem(KEY)||'null');if(j&&j.settings&&Array.isArray(j.tx)){S={settings:j.settings,tx:j.tx};return true}}catch(e){}return false}
 function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify({settings:S.settings,tx:S.tx}));localOK=true}catch(e){localOK=false}}
 function fresh(){S={settings:{u:0,opening:240000,cats:defCats(),sample:true},tx:sampleTx()}}
+function fixGroups(){const OLD={'Fixed costs':'Housing & bills','Living costs':'Daily spending'};S.settings.cats.forEach(c=>{if(!GROUPS[c.type])c.type='out';const G=GROUPS[c.type];if(!G.includes(c.group))c.group=G.includes(OLD[c.group])?OLD[c.group]:G[G.length-1]})}
 function touchSettings(){S.settings.u=Date.now();dirty.settings=true}
 const active=()=>S.tx.filter(t=>!t.x);
 const catMap=()=>new Map(S.settings.cats.map(c=>[c.id,c]));
 const catName=(id,cm)=>(cm||catMap()).get(id)?.name||'Uncategorised';
 const byDate=(a,b)=>a.d<b.d?-1:a.d>b.d?1:(a.k||0)-(b.k||0);
 function withBal(){let b=S.settings.opening||0;return active().sort(byDate).map(t=>{b+=sg(t);return {t,bal:b}})}
-function openingFor(m){let b=S.settings.opening||0;const s=m+'-01';for(const t of active())if(t.d<s)b+=sg(t);return b}
-function monthsWithData(){return [...new Set(active().map(t=>mKey(t.d)))].sort().reverse()}
+function openingFor(m){let b=S.settings.opening||0;const s=cStart(m);for(const t of active())if(t.d<s)b+=sg(t);return b}
+function monthsWithData(){return [...new Set(active().map(t=>cKey(t.d)))].sort().reverse()}
 function clearSample(){S.tx=S.tx.filter(t=>!String(t.id).startsWith('s-'));S.settings.sample=false;S.settings.opening=0;if(!S.settings.u){S.settings.u=1;dirty.settings=true}else touchSettings()}
 
 /* ---------- tabs ---------- */
@@ -383,8 +394,8 @@ $$('.tabs button').forEach(b=>b.onclick=()=>{show(b.dataset.v);window.scrollTo({
 
 /* ---------- header ---------- */
 function renderHeader(){
-  const t=today(),cur=mKey(t);let bal=S.settings.opening||0,ti=0,to=0;
-  for(const x of active()){if(x.d<=t)bal+=sg(x);if(mKey(x.d)===cur){if(x.t==='in')ti+=x.a;else to+=x.a}}
+  const t=today(),cur=cKey(t);let bal=S.settings.opening||0,ti=0,to=0;
+  for(const x of active()){if(x.d<=t)bal+=sg(x);if(cKey(x.d)===cur){if(x.t==='in')ti+=x.a;else to+=x.a}}
   $('#balNow').innerHTML='<small>RM</small>'+(bal<0?'−':'')+amt(bal);
   const ml=MON[+cur.slice(5)-1];$('#strip').innerHTML=`<div><span class="lbl"><i style="background:var(--in)"></i>In, ${ml}</span><b>${amt(ti)}</b></div><div><span class="lbl"><i style="background:var(--out)"></i>Out, ${ml}</span><b>${amt(to)}</b></div><div><span class="lbl">Net, ${ml}</span><b>${sgn(ti-to)}</b></div>`;
   $('#banner').hidden=!S.settings.sample;
@@ -459,11 +470,12 @@ function renderRecent(){
 $('#recent').addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(b)editTx(b.dataset.id)});
 
 /* ---------- statements ---------- */
-let fType='all';const openM=new Set([mKey(today())]);
+let fType='all',openInit=false;const openM=new Set();
 function renderStatements(){
+  if(!openInit){openM.add(cKey(today()));openInit=true}
   const cm=catMap(),q=$('#q').value.trim().toLowerCase(),fc=$('#fCat').value,filt=!!(q||fType!=='all'||fc);
   const prevCat=fc;$('#fCat').innerHTML='<option value="">All categories</option>'+['in','out'].map(ty=>`<optgroup label="${ty==='in'?'In':'Out'}">${catOpts(ty,prevCat)}</optgroup>`).join('');
-  const L=withBal(),byM=new Map();L.forEach(o=>{const m=mKey(o.t.d);if(!byM.has(m))byM.set(m,[]);byM.get(m).push(o)});
+  const L=withBal(),byM=new Map();L.forEach(o=>{const m=cKey(o.t.d);if(!byM.has(m))byM.set(m,[]);byM.get(m).push(o)});
   const months=[...byM.keys()].sort().reverse();
   if(!months.length){$('#months').innerHTML='<p class="empty">No transactions yet. Add your first one in the Add tab.</p>';return}
   const match=t=>(fType==='all'||t.t===fType)&&(!fc||t.c===fc)&&(!q||(t.n||'').toLowerCase().includes(q)||catName(t.c,cm).toLowerCase().includes(q));
@@ -473,7 +485,7 @@ function renderStatements(){
     let ti=0,to=0;list.forEach(({t})=>{if(t.t==='in')ti+=t.a;else to+=t.a});
     const open=list[0].bal-sg(list[0].t),close=list[list.length-1].bal;let prevD='';
     const trs=shown.map(({t,bal})=>{const nd=t.d!==prevD&&prevD!=='';prevD=t.d;return `<tr class="tx${nd?' nd':''}" data-id="${esc(t.id)}"><td class="dt num">${dLabel(t.d)}</td><td class="ty"><span class="tag ${t.t}">${t.t==='in'?'In':'Out'}</span></td><td class="ca">${esc(catName(t.c,cm))}</td><td class="ds">${esc(t.n)}</td><td class="am r num">${sgn(sg(t))}</td><td class="bl r num">${bal<0?'−':''}${amt(bal)}</td></tr>`}).join('');
-    html+=`<details class="mon" data-m="${m}"${filt||openM.has(m)?' open':''}><summary><span class="mt">${mLabel(m,1)}</span><span class="ms"><span>In <b class="num">${amt(ti)}</b></span><span>Out <b class="num">${amt(to)}</b></span><span>Net <b class="num">${sgn(ti-to)}</b></span></span></summary>
+    html+=`<details class="mon" data-m="${m}"${filt||openM.has(m)?' open':''}><summary><span class="mt">${mLabel(m,1)}${cyc()>1?` <span class="rg">${cRange(m)}</span>`:''}</span><span class="ms"><span>In <b class="num">${amt(ti)}</b></span><span>Out <b class="num">${amt(to)}</b></span><span>Net <b class="num">${sgn(ti-to)}</b></span></span></summary>
     <div class="scroll"><table class="stm"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Description</th><th class="r">Amount (RM)</th><th class="r">Balance (RM)</th></tr></thead><tbody>
     <tr class="ob"><td colspan="5">Opening balance</td><td class="r num">${open<0?'−':''}${amt(open)}</td></tr>${trs}<tr class="ob"><td colspan="5">Closing balance</td><td class="r num">${close<0?'−':''}${amt(close)}</td></tr></tbody></table></div>
     <div class="mfoot"><span>${filt?`Showing ${shown.length} of ${list.length}`:`${list.length} transaction${list.length>1?'s':''}`} · tap a row to edit</span><button class="ghost" data-csv="${m}">Download ${MON[+m.slice(5)-1]} CSV</button></div></details>`;
@@ -486,18 +498,19 @@ $('#q').addEventListener('input',renderStatements);$('#fCat').addEventListener('
 $('#fType').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;fType=b.dataset.v;$$('#fType button').forEach(x=>x.setAttribute('aria-pressed',x===b));renderStatements()});
 
 /* ---------- cash flow ---------- */
-let cfM=mKey(today()),cfEdOpen=false;
+let cfM=null,cfEdOpen=false;
 function cfCalc(m){
   const cm=catMap(),r={in:new Map(),out:new Map(),tin:0,tout:0,ex:0,exN:0,open:openingFor(m)};
-  for(const t of active()){if(mKey(t.d)!==m)continue;const c=cm.get(t.c);if(c&&!c.cf){r.ex+=sg(t);r.exN++;continue}const key=c?c.id:'?',mp=t.t==='in'?r.in:r.out;mp.set(key,(mp.get(key)||0)+t.a);if(t.t==='in')r.tin+=t.a;else r.tout+=t.a}
+  for(const t of active()){if(cKey(t.d)!==m)continue;const c=cm.get(t.c);if(c&&!c.cf){r.ex+=sg(t);r.exN++;continue}const key=c?c.id:'?',mp=t.t==='in'?r.in:r.out;mp.set(key,(mp.get(key)||0)+t.a);if(t.t==='in')r.tin+=t.a;else r.tout+=t.a}
   r.net=r.tin-r.tout;r.close=r.open+r.net+r.ex;return r;
 }
-function cfRange(){const ms=monthsWithData(),cur=mKey(today());return {lo:ms.length?ms[ms.length-1]:cur,hi:ms.length&&ms[0]>cur?ms[0]:cur}}
+function cfRange(){const ms=monthsWithData(),cur=cKey(today());return {lo:ms.length?ms[ms.length-1]:cur,hi:ms.length&&ms[0]>cur?ms[0]:cur}}
 const c2=v=>v?amt(v):'–';
 function renderCF(){
+  if(!cfM)cfM=cKey(today());
   const {lo,hi}=cfRange();if(cfM<lo)cfM=lo;if(cfM>hi)cfM=hi;
   const opts=[];for(let m=hi;m>=lo;m=addMonth(m,-1))opts.push(`<option value="${m}"${m===cfM?' selected':''}>${mLabel(m,1)}</option>`);
-  $('#cfMonth').innerHTML=opts.join('');$('#cfPrev').disabled=cfM<=lo;$('#cfNext').disabled=cfM>=hi;
+  $('#cfMonth').innerHTML=opts.join('');$('#cfRg').textContent=cyc()>1?cRange(cfM)+' (your month starts on day '+cyc()+')':'';$('#cfPrev').disabled=cfM<=lo;$('#cfNext').disabled=cfM>=hi;
   const pm=addMonth(cfM,-1),A=cfCalc(cfM),B=cfCalc(pm),cm=catMap(),pl=MON[+pm.slice(5)-1],ml=MON[+cfM.slice(5)-1];
   const rate=A.tin?Math.round(A.net/A.tin*100):null,rateB=B.tin?Math.round(B.net/B.tin*100):null;
   const ch=(a,b)=>`<span>${sgn(a-b)} vs ${pl}</span>`;
@@ -517,7 +530,7 @@ function renderCF(){
   ${A.exN||B.exN?`<tr><td>Not in cash flow</td><td>${sgn(A.ex)}</td><td>${sgn(B.ex)}</td></tr>`:''}
   <tr class="tot"><td>Closing balance</td><td>${neg(A.close)}</td><td>${neg(B.close)}</td></tr></tbody>`;
   renderCfEd();
-  const spent=new Map();active().forEach(t=>{if(t.t==='out'&&mKey(t.d)===cfM)spent.set(t.c,(spent.get(t.c)||0)+t.a)});
+  const spent=new Map();active().forEach(t=>{if(t.t==='out'&&cKey(t.d)===cfM)spent.set(t.c,(spent.get(t.c)||0)+t.a)});
   const bc=S.settings.cats.filter(c=>c.type==='out'&&c.budget>0);
   $('#budgets').innerHTML=bc.length?bc.map(c=>{const s=spent.get(c.id)||0,p=s/c.budget,over=s>c.budget;return `<div class="brow${over?' over':''}"><span>${esc(c.name)}</span><span class="num">${amt(s)} <span class="s">of ${amt(c.budget)}</span></span><div class="bar"><i style="width:${Math.min(100,p*100).toFixed(1)}%"></i></div><span class="s">${over?'Over by RM '+amt(s-c.budget):Math.round(p*100)+'% used'}</span><span class="s num">${over?'':'RM '+amt(c.budget-s)+' left'}</span></div>`}).join(''):'<p class="small">No budgets yet. Set one per category in Settings.</p>';
   const tm=[];for(let k=5;k>=0;k--)tm.push(addMonth(cfM,-k));const tc=tm.map(m=>({m,...cfCalc(m)})),mx=Math.max(1,...tc.map(r=>Math.max(r.tin,r.tout)));
@@ -546,6 +559,7 @@ function renderSettings(){
     ${ty==='out'?`<label class="bud">Budget<input class="cb" inputmode="decimal" placeholder="None" value="${c.budget?(c.budget/100).toFixed(2):''}" aria-label="Monthly budget in RM"></label>`:'<span></span>'}
     <span class="use">${u.get(c.id)||0} entries · <button class="x" data-del="${esc(c.id)}">Delete</button></span></div>`).join('')).join('');
   $('#opening').value=((S.settings.opening||0)/100).toFixed(2);
+  $('#cycle').innerHTML=Array.from({length:28},(_,i)=>`<option value="${i+1}"${i+1===cyc()?' selected':''}>${i+1===1?'1 (calendar month)':i+1}</option>`).join('');
   $('#ncGroup').innerHTML=groupOpts($('#ncType').value);
 }
 $('#ncType').onchange=()=>{$('#ncGroup').innerHTML=groupOpts($('#ncType').value)};
@@ -566,12 +580,13 @@ function delCat(id){
   sheet(`Delete “${esc(c.name)}”`,`<p>${used.length} transaction${used.length>1?'s use':' uses'} this category. Move ${used.length>1?'them':'it'} to:</p><select id="mvTo">${others.map(o=>`<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select>`,[{label:'Move and delete',cls:'pri',fn:()=>{const to=$('#mvTo').value,now=Date.now();used.forEach(t=>{t.c=to;t.u=now;dirty.months.add(mKey(t.d))});removeCat();commit();renderRows();toast(`Moved ${used.length} and deleted “${c.name}”.`)}}]);
 }
 $('#opening').onchange=e=>{const v=parseAmt(e.target.value,true);if(isNaN(v)){e.target.value=((S.settings.opening||0)/100).toFixed(2);toast('Enter an amount like 1500 or -200.50.');return}S.settings.opening=v;touchSettings();commit({keepSettings:true})};
+$('#cycle').onchange=e=>{S.settings.cycle=+e.target.value;touchSettings();cfM=null;openM.clear();openInit=false;commit({keepSettings:true});toast(cyc()>1?'Months now run from day '+cyc()+'.':'Months now follow the calendar.')};
 $('#clearSample').onclick=()=>{clearSample();commit();renderRows();toast('Sample entries cleared. Add your first transaction.');show('add')};
-$('#wipe').onclick=()=>sheet('Delete all transactions?','<p>This removes every transaction on this phone and in your backup. Categories and budgets stay. Download a backup file first if you might want them back.</p>',[{label:'Delete everything',cls:'danger',fn:()=>{const now=Date.now();S.tx.forEach(t=>{if(!t.x){t.x=1;t.u=now;dirty.months.add(mKey(t.d))}});if(S.settings.sample)clearSample();commit();toast('All transactions deleted.')}}]);
+$('#wipe').onclick=()=>sheet('Delete all transactions?','<p>This removes every transaction on this phone. Categories and budgets stay. Download a backup file first if you might want them back.</p>',[{label:'Delete everything',cls:'danger',fn:()=>{const now=Date.now();S.tx.forEach(t=>{if(!t.x){t.x=1;t.u=now;dirty.months.add(mKey(t.d))}});if(S.settings.sample)clearSample();commit();toast('All transactions deleted.')}}]);
 
 /* ---------- export / restore ---------- */
 const cell=v=>{v=String(v??'');if(/^[=+\-@]/.test(v)&&isNaN(+v))v="'"+v;return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-function toCSV(m){const cm=catMap(),out=[['Date','Type','Category','Description','Amount (RM)','Balance (RM)']];withBal().forEach(({t,bal})=>{if(m&&mKey(t.d)!==m)return;out.push([t.d,t.t==='in'?'In':'Out',catName(t.c,cm),t.n,(sg(t)/100).toFixed(2),(bal/100).toFixed(2)])});return out.map(r=>r.map(cell).join(',')).join('\r\n')}
+function toCSV(m){const cm=catMap(),out=[['Date','Type','Category','Description','Amount (RM)','Balance (RM)']];withBal().forEach(({t,bal})=>{if(m&&cKey(t.d)!==m)return;out.push([t.d,t.t==='in'?'In':'Out',catName(t.c,cm),t.n,(sg(t)/100).toFixed(2),(bal/100).toFixed(2)])});return out.map(r=>r.map(cell).join(',')).join('\r\n')}
 async function download(name,text){
   const type=name.endsWith('.json')?'application/json':'text/csv';
   if(matchMedia('(pointer:coarse)').matches){try{const f=new File([text],name,{type});if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]});return true}catch(e){if(e&&e.name==='AbortError')return false}}}catch(e){}}
@@ -582,12 +597,30 @@ $('#dlCsv').onclick=()=>download(`transactions-${today()}.csv`,toCSV());
 $('#dlJson').onclick=async()=>{if(await download(`finance-backup-${today()}.json`,JSON.stringify({app:'financial-tracker',v:1,exported:new Date().toISOString(),settings:S.settings,tx:active()}))){try{localStorage.setItem('ft.lastBackup',String(Date.now()))}catch(e){}idle()}};
 function clean(t){if(!t||typeof t!=='object'||typeof t.id!=='string'||!isDate(t.d)||!(t.t==='in'||t.t==='out'))return null;const a=Math.round(+t.a);if(!(a>0))return null;return {id:t.id.slice(0,60),d:t.d,t:t.t,a,c:String(t.c||''),n:String(t.n||'').slice(0,140),k:+t.k||0,u:+t.u||0,...(t.x?{x:1}:{})}}
 function mergeIn(arr){const m=new Map(S.tx.map(t=>[t.id,t]));let ch=false;for(const r of arr||[]){const t=clean(r);if(!t)continue;const l=m.get(t.id);if(!l||t.u>(l.u||0)){m.set(t.id,t);ch=true}}if(ch)S.tx=[...m.values()];return ch}
-$('#restore').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const j=JSON.parse(rd.result);if(j.app!=='financial-tracker'||!Array.isArray(j.tx))throw 0;
-  if(S.settings.sample)clearSample();const before=new Set(S.tx.map(t=>t.id));const ids=S.settings.cats.map(c=>c.id);let nc=0;
-  (j.settings?.cats||[]).forEach(c=>{if(c&&typeof c.id==='string'&&!ids.includes(c.id)&&(c.type==='in'||c.type==='out')){S.settings.cats.push({id:c.id,name:String(c.name||'Category').slice(0,40),type:c.type,group:GROUPS[c.type].includes(c.group)?c.group:GROUPS[c.type][0],cf:c.cf!==false,budget:Math.max(0,+c.budget||0)});nc++}});
-  if(!S.settings.opening&&j.settings?.opening)S.settings.opening=Math.round(+j.settings.opening)||0;touchSettings();
-  mergeIn(j.tx);const added=S.tx.filter(t=>!before.has(t.id));S.tx.forEach(t=>dirty.months.add(mKey(t.d)));commit();renderRows();
-  $('#ioMsg').textContent=`Restored ${added.length} new transaction${added.length===1?'':'s'} and ${nc} categor${nc===1?'y':'ies'}. Entries already here were kept.`}catch(err){$('#ioMsg').textContent='That file is not a backup from this tracker.'}e.target.value=''};rd.readAsText(f)};
+function cleanCats(list){const out=[],seen=new Set();(list||[]).forEach(c=>{if(!c||typeof c.id!=='string'||seen.has(c.id)||!(c.type==='in'||c.type==='out'))return;seen.add(c.id);out.push({id:c.id.slice(0,60),name:String(c.name||'Category').slice(0,40),type:c.type,group:String(c.group||''),cf:c.cf!==false,budget:Math.max(0,Math.round(+c.budget||0))})});return out}
+function doRestore(j,mode){
+  if(S.settings.sample)clearSample();
+  const inc=cleanCats(j.settings?.cats);let msg;
+  if(mode==='replace'){
+    const txs=(j.tx||[]).map(clean).filter(t=>t&&!t.x),cats=inc.length?inc:S.settings.cats;
+    ['in','out'].forEach(ty=>{if(!cats.some(c=>c.type===ty))cats.push(...defCats().filter(c=>c.type===ty))});
+    S.settings={...S.settings,cats,opening:Math.round(+j.settings?.opening||0),cycle:Math.min(28,Math.max(1,Math.round(+j.settings?.cycle||1))),sample:false};
+    S.tx=txs;msg=`Loaded ${txs.length} transactions and ${cats.length} categories from the file.`;
+  }else{
+    const before=new Set(S.tx.map(t=>t.id)),ids=new Set(S.settings.cats.map(c=>c.id));let nc=0;
+    inc.forEach(c=>{if(!ids.has(c.id)){S.settings.cats.push(c);nc++}});
+    if(!S.settings.opening&&j.settings?.opening)S.settings.opening=Math.round(+j.settings.opening)||0;
+    mergeIn(j.tx);const added=S.tx.filter(t=>!before.has(t.id)).length;
+    msg=`Added ${added} new transaction${added===1?'':'s'} and ${nc} categor${nc===1?'y':'ies'}. Entries already here were kept.`;
+  }
+  try{localStorage.setItem('ft.lastBackup',String(Date.now()))}catch(e){}
+  fixGroups();touchSettings();cfM=null;openM.clear();openInit=false;commit();renderRows();$('#ioMsg').textContent=msg;toast(msg);
+}
+$('#restore').onchange=e=>{const f=e.target.files[0];if(!f)return;e.target.value='';const rd=new FileReader();rd.onload=()=>{let j;
+  try{j=JSON.parse(rd.result);if(j.app!=='financial-tracker'||!Array.isArray(j.tx))throw 0}catch(err){$('#ioMsg').textContent='That file is not a backup from this tracker.';return}
+  const n=j.tx.filter(t=>t&&!t.x).length,m=cleanCats(j.settings?.cats).length;
+  sheet('Restore backup',`<p>This file has ${n} transaction${n===1?'':'s'} and ${m} categor${m===1?'y':'ies'}.</p><p class="small"><b>Replace</b> swaps everything here (transactions, categories, budgets, starting balance, month start) for what's in the file.</p><p class="small"><b>Add</b> keeps everything here and adds anything new from the file.</p>`,[{label:'Add to my data',cls:'ghost',fn:()=>doRestore(j,'add')},{label:'Replace my data',cls:'pri',fn:()=>doRestore(j,'replace')}]);
+};rd.readAsText(f)};
 
 /* ---------- edit sheet ---------- */
 const dlg=$('#dlg');let sheetActs=[];
@@ -625,7 +658,7 @@ function idle(){
   const p=$('#pill'),lb=lastBackup(),real=active().filter(t=>!String(t.id).startsWith('s-'));let s,txt;
   if(!localOK){s='mem';p.textContent='Not saved';txt='This browser is blocking storage (private browsing?). Open the page in normal Safari.'}
   else if(S.settings.sample){s='sample';p.textContent='Sample data';txt='Sample entries. Your own entries are saved on this phone.'}
-  else{const since=lb||Math.min(Date.now(),...real.map(t=>t.k||Date.now())),due=real.length>0&&Date.now()-since>14*864e5;
+  else{const since=lb||Math.min(Date.now(),...real.map(t=>t.k>1e12?t.k:Date.now())),due=real.length>0&&Date.now()-since>14*864e5;
     s=due?'err':'ok';p.textContent=due?'Backup due':'Saved on this phone';
     txt='Saved on this phone only. '+(lb?'Last backup file: '+ago(lb)+'.':'No backup file yet.')+(due?' Download one now so you can restore if this phone loses its data.':'')}
   p.dataset.s=s;$('#syncText').textContent=txt;
@@ -634,6 +667,7 @@ const scheduleSync=idle;
 
 /* ---------- start ---------- */
 if(!loadLocal()){fresh();saveLocal()}
+fixGroups();
 rows=loadDraft();
 try{const t=localStorage.getItem('ft.tab');if(['add','st','cf','set'].includes(t))view=t}catch(e){}
 show(view);renderRows();renderAll();idle();
@@ -642,7 +676,7 @@ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='M
 let tipSeen=false;try{tipSeen=!!localStorage.getItem('ft.iosTip')}catch(e){}
 if(ios&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&!tipSeen)$('#ios').hidden=false;
 $('#iosX').onclick=()=>{$('#ios').hidden=true;try{localStorage.setItem('ft.iosTip','1')}catch(e){}};
-if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator&&window.isSecureContext){const had=!!navigator.serviceWorker.controller;let re=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!re){re=true;location.reload()}});navigator.serviceWorker.register('sw.js').catch(()=>{})}
 }
 </script>
 </body>
